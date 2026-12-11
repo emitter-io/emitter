@@ -18,12 +18,17 @@ import (
 	"io"
 	"testing"
 
+	"github.com/emitter-io/emitter/internal/config"
 	"github.com/emitter-io/emitter/internal/errors"
+	"github.com/emitter-io/emitter/internal/event"
 	"github.com/emitter-io/emitter/internal/message"
 	netmock "github.com/emitter-io/emitter/internal/network/mock"
+	"github.com/emitter-io/emitter/internal/network/mqtt"
 	"github.com/emitter-io/emitter/internal/security/license"
+	"github.com/emitter-io/emitter/internal/service/cluster"
 	"github.com/emitter-io/stats"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func newTestConn() (pipe *netmock.Conn, conn *Conn) {
@@ -51,4 +56,30 @@ func TestNotifyError(t *testing.T) {
 	b, err := io.ReadAll(pipe.Server)
 	assert.Contains(t, string(b), errors.ErrUnauthorized.Message)
 	assert.NoError(t, err)
+}
+
+func TestCloseRemovesClusterConnection(t *testing.T) {
+	pipe, conn := newTestConn()
+	defer pipe.Client.Close()
+	defer pipe.Server.Close()
+
+	swarm := cluster.NewSwarm(&config.ClusterConfig{
+		NodeName:      "00:00:00:00:00:01",
+		ListenAddr:    ":4000",
+		AdvertiseAddr: ":4001",
+		Directory:     t.TempDir(),
+	})
+	defer swarm.Close()
+	conn.service.cluster = swarm
+
+	hasConnection := func() bool {
+		state, err := event.DecodeState(swarm.Gossip().Encode()[0])
+		require.NoError(t, err)
+		return state.Has(conn.connect)
+	}
+
+	require.True(t, conn.onConnect(&mqtt.Connect{}))
+	require.True(t, hasConnection())
+	assert.NoError(t, conn.Close())
+	assert.False(t, hasConnection())
 }
