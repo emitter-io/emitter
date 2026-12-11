@@ -368,6 +368,10 @@ func (c *Conn) Close() error {
 	// Publish last will
 	c.service.pubsub.OnLastWill(c, c.connect)
 
+	if c.connect != nil && c.service.cluster != nil {
+		c.service.cluster.Notify(c.connect, false)
+	}
+
 	//logging.LogTarget("conn", "closed", c.guid)
 	return c.socket.Close()
 }
